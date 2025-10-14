@@ -46,4 +46,19 @@ typedef struct etSessionCallbacks {
     void (*onNetworkRestored)(void*);
 } etSessionCallbacks;
 
+// Forward declarations for backup functions
+struct etBackup;
+
+etSessionStatus etSessionNewBackup(etSession* session, const cchar_t* exportPath, struct etBackup** outBackup);
+etSessionStatus etSessionNewBackupWithFilters(
+    etSession* session,
+    const cchar_t* exportPath,
+    const cchar_t* addresses,
+    const cchar_t* domains,
+    const cchar_t* labelIDs,
+    int64_t dateFromUnix,
+    int64_t dateToUnix,
+    struct etBackup** outBackup
+);
+
 #endif // ET_SESSION_H

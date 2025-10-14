@@ -28,6 +28,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime/cgo"
+	"strings"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -41,6 +42,20 @@ import (
 
 //export etSessionNewBackup
 func etSessionNewBackup(sessionPtr *C.etSession, cExportPath *C.cchar_t, outBackup **C.etBackup) C.etSessionStatus {
+	return etSessionNewBackupWithFilters(sessionPtr, cExportPath, nil, nil, nil, 0, 0, outBackup)
+}
+
+//export etSessionNewBackupWithFilters
+func etSessionNewBackupWithFilters(
+	sessionPtr *C.etSession,
+	cExportPath *C.cchar_t,
+	cAddresses *C.cchar_t,
+	cDomains *C.cchar_t,
+	cLabelIDs *C.cchar_t,
+	dateFromUnix C.int64_t,
+	dateToUnix C.int64_t,
+	outBackup **C.etBackup,
+) C.etSessionStatus {
 	cSession, ok := resolveSession(sessionPtr)
 	if !ok {
 		return C.ET_SESSION_STATUS_INVALID
@@ -56,7 +71,59 @@ func etSessionNewBackup(sessionPtr *C.etSession, cExportPath *C.cchar_t, outBack
 	exportPath := C.GoString(cExportPath)
 	exportPath = filepath.Join(exportPath, cSession.s.GetUser().Email)
 
-	mailExport := mail.NewExportTask(cSession.ctx, exportPath, cSession.s)
+	// Parse filters
+	filters := mail.NewExportFilters()
+
+	// Parse addresses (comma-separated)
+	if cAddresses != nil {
+		addresses := C.GoString(cAddresses)
+		if addresses != "" {
+			for _, addr := range strings.Split(addresses, ",") {
+				addr = strings.TrimSpace(addr)
+				if addr != "" {
+					filters.AddAddress(addr)
+				}
+			}
+		}
+	}
+
+	// Parse domains (comma-separated)
+	if cDomains != nil {
+		domains := C.GoString(cDomains)
+		if domains != "" {
+			for _, domain := range strings.Split(domains, ",") {
+				domain = strings.TrimSpace(domain)
+				if domain != "" {
+					filters.AddDomain(domain)
+				}
+			}
+		}
+	}
+
+	// Parse label IDs (comma-separated)
+	if cLabelIDs != nil {
+		labelIDs := C.GoString(cLabelIDs)
+		if labelIDs != "" {
+			for _, labelID := range strings.Split(labelIDs, ",") {
+				labelID = strings.TrimSpace(labelID)
+				if labelID != "" {
+					filters.AddLabelID(labelID)
+				}
+			}
+		}
+	}
+
+	// Parse date range
+	if dateFromUnix > 0 {
+		dateFrom := time.Unix(int64(dateFromUnix), 0)
+		filters.SetDateRange(&dateFrom, filters.DateTo)
+	}
+	if dateToUnix > 0 {
+		dateTo := time.Unix(int64(dateToUnix), 0)
+		filters.SetDateRange(filters.DateFrom, &dateTo)
+	}
+
+	mailExport := mail.NewExportTaskWithFilters(cSession.ctx, exportPath, cSession.s, filters)
 
 	h := internal.NewHandle(&cBackup{
 		csession: cSession,

@@ -73,6 +73,14 @@ public:
     [[nodiscard]] LoginState markHVSolved();
 
     [[nodiscard]] Backup newBackup(const char* exportPath) const;
+    [[nodiscard]] Backup newBackupWithFilters(
+        const char* exportPath,
+        const char* addresses = nullptr,
+        const char* domains = nullptr,
+        const char* labelIDs = nullptr,
+        int64_t dateFromUnix = 0,
+        int64_t dateToUnix = 0
+    ) const;
     [[nodiscard]] Restore newRestore(const char* backupPath) const;
 
     void setUsingDefaultExportPath(const bool usingDefaultExportPath);

@@ -22,6 +22,11 @@
 BackupTask::BackupTask(etcpp::Session& session, const std::filesystem::path& backupPath) :
     mBackup(session.newBackup(backupPath.u8string().c_str())) {}
 
+BackupTask::BackupTask(etcpp::Session& session, const std::filesystem::path& backupPath,
+                       const char* addresses, const char* domains, const char* labelIDs,
+                       int64_t dateFromUnix, int64_t dateToUnix) :
+    mBackup(session.newBackupWithFilters(backupPath.u8string().c_str(), addresses, domains, labelIDs, dateFromUnix, dateToUnix)) {}
+
 void BackupTask::onProgress(float progress) {
     updateProgress(progress);
 }
