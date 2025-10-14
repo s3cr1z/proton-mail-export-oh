@@ -41,6 +41,7 @@ type WriteStage struct {
 	log              *logrus.Entry
 	progressReporter StageProgressReporter
 	parallelWriters  int
+	exportFormat     ExportFormat
 }
 
 func NewWriteStage(
@@ -50,6 +51,7 @@ func NewWriteStage(
 	log *logrus.Entry,
 	progressReporter StageProgressReporter,
 	panicHandler async.PanicHandler,
+	exportFormat ExportFormat,
 ) *WriteStage {
 	return &WriteStage{
 		tempPath:         tempPath,
@@ -57,6 +59,7 @@ func NewWriteStage(
 		panicHandler:     panicHandler,
 		parallelWriters:  parallelWriters,
 		progressReporter: progressReporter,
+		exportFormat:     exportFormat,
 		log:              log.WithField("stage", "write"),
 	}
 }
@@ -87,7 +90,10 @@ func (w *WriteStage) Run(ctx context.Context, inputs <-chan BuildStageOutput, er
 				return fmt.Errorf("failed to write '%v': %w", metadata, err)
 			}
 
-			return input.messages[i].WriteMessage(w.dirPath, w.tempPath, w.log, integrityChecker)
+			if w.exportFormat == FormatPDF {
+					return input.messages[i].WriteMessagePDF(w.dirPath, w.tempPath, w.log, integrityChecker)
+				}
+				return input.messages[i].WriteMessage(w.dirPath, w.tempPath, w.log, integrityChecker)
 		}); err != nil {
 			errReporter.ReportStageError(err)
 			return
@@ -131,6 +137,7 @@ const (
 
 type MessageWriter interface {
 	WriteMessage(dir string, tempDir string, log *logrus.Entry, checker utils.IntegrityChecker) error
+	WriteMessagePDF(dir string, tempDir string, log *logrus.Entry, checker utils.IntegrityChecker) error
 	GetMetadata() MessageMetadata
 }
 
@@ -148,6 +155,27 @@ func (d *DecryptedAndBuiltMessageWriter) WriteMessage(dir string, tempDir string
 		return fmt.Errorf("failed to write metadata '%v': %w", filePath, err)
 	}
 
+	return nil
+}
+
+func (d *DecryptedAndBuiltMessageWriter) WriteMessagePDF(dir string, tempDir string, log *logrus.Entry, integrityChecker utils.IntegrityChecker) error {
+	pdfExporter := NewPDFExporter()
+	
+	// Convert EML content to string for PDF
+	content := d.eml.String()
+	
+	if err := pdfExporter.AddMessage(d.msg.Message, content); err != nil {
+		log.WithField("msg-id", d.msg.ID).WithError(err).Error("Failed to add message to PDF")
+		return fmt.Errorf("failed to add message to PDF: %w", err)
+	}
+	
+	filePath := GetPDFPath(dir, d.msg.Message)
+	
+	if err := pdfExporter.SaveToFile(filePath); err != nil {
+		log.WithField("msg-id", d.msg.ID).WithError(err).Errorf("Failed to write PDF file %v", filePath)
+		return fmt.Errorf("failed to write PDF '%v': %w", filePath, err)
+	}
+	
 	return nil
 }
 
@@ -206,6 +234,32 @@ func (a *AssembleFailedMessageWriter) WriteMessage(dir string, tempDir string, l
 	return nil
 }
 
+func (a *AssembleFailedMessageWriter) WriteMessagePDF(dir string, tempDir string, log *logrus.Entry, integrityChecker utils.IntegrityChecker) error {
+	pdfExporter := NewPDFExporter()
+	
+	// Use the decrypted body content for PDF
+	var content string
+	if a.decrypted.BodyErr == nil {
+		content = a.decrypted.Body.String()
+	} else {
+		content = a.decrypted.Msg.Body
+	}
+	
+	if err := pdfExporter.AddMessage(a.decrypted.Msg, content); err != nil {
+		log.WithField("msg-id", a.decrypted.Msg.ID).WithError(err).Error("Failed to add message to PDF")
+		return fmt.Errorf("failed to add message to PDF: %w", err)
+	}
+	
+	filePath := GetPDFPath(dir, a.decrypted.Msg)
+	
+	if err := pdfExporter.SaveToFile(filePath); err != nil {
+		log.WithField("msg-id", a.decrypted.Msg.ID).WithError(err).Errorf("Failed to write PDF file %v", filePath)
+		return fmt.Errorf("failed to write PDF '%v': %w", filePath, err)
+	}
+	
+	return nil
+}
+
 func (a *AssembleFailedMessageWriter) GetMetadata() MessageMetadata {
 	return NewMessageMetadata(MessageWriterTypeFailedToAssemble, &a.decrypted.Msg)
 }
@@ -244,6 +298,27 @@ func (a *AddrKeyRingMissingMessageWriter) WriteMessage(dir string, tempDir strin
 		}
 	}
 
+	return nil
+}
+
+func (a *AddrKeyRingMissingMessageWriter) WriteMessagePDF(dir string, tempDir string, log *logrus.Entry, integrityChecker utils.IntegrityChecker) error {
+	pdfExporter := NewPDFExporter()
+	
+	// Use the encrypted body content for PDF (best we can do without decryption)
+	content := a.msg.Body
+	
+	if err := pdfExporter.AddMessage(a.msg.Message, content); err != nil {
+		log.WithField("msg-id", a.msg.ID).WithError(err).Error("Failed to add message to PDF")
+		return fmt.Errorf("failed to add message to PDF: %w", err)
+	}
+	
+	filePath := GetPDFPath(dir, a.msg.Message)
+	
+	if err := pdfExporter.SaveToFile(filePath); err != nil {
+		log.WithField("msg-id", a.msg.ID).WithError(err).Errorf("Failed to write PDF file %v", filePath)
+		return fmt.Errorf("failed to write PDF '%v': %w", filePath, err)
+	}
+	
 	return nil
 }
 

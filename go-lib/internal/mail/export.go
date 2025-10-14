@@ -64,6 +64,7 @@ type ExportTask struct {
 	log             *logrus.Entry
 	cancelledByUser bool
 	filters         *ExportFilters
+	exportFormat    ExportFormat
 }
 
 func NewExportTask(
@@ -71,7 +72,16 @@ func NewExportTask(
 	exportPath string,
 	session *session.Session,
 ) *ExportTask {
-	return NewExportTaskWithFilters(ctx, exportPath, session, NewExportFilters())
+	return NewExportTaskWithFilters(ctx, exportPath, session, NewExportFilters(), FormatEML)
+}
+
+func NewExportTaskWithFormat(
+	ctx context.Context,
+	exportPath string,
+	session *session.Session,
+	format ExportFormat,
+) *ExportTask {
+	return NewExportTaskWithFilters(ctx, exportPath, session, NewExportFilters(), format)
 }
 
 func NewExportTaskWithFilters(
@@ -79,6 +89,7 @@ func NewExportTaskWithFilters(
 	exportPath string,
 	session *session.Session,
 	filters *ExportFilters,
+	format ExportFormat,
 ) *ExportTask {
 	exportPath = filepath.Join(exportPath, generateUniqueExportDir())
 
@@ -88,14 +99,15 @@ func NewExportTaskWithFilters(
 	ctx, cancel := context.WithCancel(ctx)
 
 	return &ExportTask{
-		ctx:       ctx,
-		ctxCancel: cancel,
-		group:     async.NewGroup(ctx, session.GetPanicHandler()),
-		tmpDir:    tmpDir,
-		exportDir: exportPath,
-		session:   session,
-		log:       logrus.WithField("export", "mail").WithField("userID", session.GetUser().ID),
-		filters:   filters,
+		ctx:          ctx,
+		ctxCancel:    cancel,
+		group:        async.NewGroup(ctx, session.GetPanicHandler()),
+		tmpDir:       tmpDir,
+		exportDir:    exportPath,
+		session:      session,
+		log:          logrus.WithField("export", "mail").WithField("userID", session.GetUser().ID),
+		filters:      filters,
+		exportFormat: format,
 	}
 }
 
@@ -224,7 +236,7 @@ func (e *ExportTask) Run(ctx context.Context, reporter Reporter) error {
 	metaStage := NewMetadataStageWithFilters(client, e.log, MetadataPageSize, NumParallelDownloads, e.filters)
 	downloadStage := NewDownloadStage(client, NumParallelDownloads, e.log, downloadMemMb, e.session.GetPanicHandler())
 	buildStage := NewBuildStage(NumParallelBuilders, e.log, buildMemMB, e.session.GetPanicHandler(), e.session.GetReporter(), user.ID)
-	writeStage := NewWriteStage(e.tmpDir, e.exportDir, NumParallelWriters, e.log, reporter, e.session.GetPanicHandler())
+	writeStage := NewWriteStage(e.tmpDir, e.exportDir, NumParallelWriters, e.log, reporter, e.session.GetPanicHandler(), e.exportFormat)
 
 	e.log.Debug("Starting message download")
 	errReporter := &exportErrReporter{

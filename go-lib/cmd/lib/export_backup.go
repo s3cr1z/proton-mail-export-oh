@@ -123,7 +123,7 @@ func etSessionNewBackupWithFilters(
 		filters.SetDateRange(filters.DateFrom, &dateTo)
 	}
 
-	mailExport := mail.NewExportTaskWithFilters(cSession.ctx, exportPath, cSession.s, filters)
+	mailExport := mail.NewExportTaskWithFilters(cSession.ctx, exportPath, cSession.s, filters, mail.FormatEML)
 
 	h := internal.NewHandle(&cBackup{
 		csession: cSession,
