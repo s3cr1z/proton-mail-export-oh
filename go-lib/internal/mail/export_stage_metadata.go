@@ -36,6 +36,7 @@ type MetadataStage struct {
 	outputCh  chan []proton.MessageMetadata
 	pageSize  int
 	splitSize int
+	filters   *ExportFilters
 }
 
 func NewMetadataStage(
@@ -44,12 +45,23 @@ func NewMetadataStage(
 	pageSize int,
 	splitSize int,
 ) *MetadataStage {
+	return NewMetadataStageWithFilters(client, entry, pageSize, splitSize, NewExportFilters())
+}
+
+func NewMetadataStageWithFilters(
+	client apiclient.Client,
+	entry *logrus.Entry,
+	pageSize int,
+	splitSize int,
+	filters *ExportFilters,
+) *MetadataStage {
 	return &MetadataStage{
 		client:    client,
 		log:       entry.WithField("stage", "metadata"),
 		outputCh:  make(chan []proton.MessageMetadata),
 		pageSize:  pageSize,
 		splitSize: splitSize,
+		filters:   filters,
 	}
 }
 
@@ -74,11 +86,12 @@ func (m *MetadataStage) Run(
 
 		var metadata []proton.MessageMetadata
 
+		// Get API filter with any supported filters
+		apiFilter := m.filters.GetAPIFilter()
+
 		if lastMessageID != "" {
-			meta, err := client.GetMessageMetadataPage(ctx, 0, m.pageSize, proton.MessageFilter{
-				EndID: lastMessageID,
-				Desc:  true,
-			})
+			apiFilter.EndID = lastMessageID
+			meta, err := client.GetMessageMetadataPage(ctx, 0, m.pageSize, apiFilter)
 
 			if err != nil {
 				errReporter.ReportStageError(err)
@@ -92,9 +105,7 @@ func (m *MetadataStage) Run(
 
 			metadata = meta
 		} else {
-			meta, err := client.GetMessageMetadataPage(ctx, 0, m.pageSize, proton.MessageFilter{
-				Desc: true,
-			})
+			meta, err := client.GetMessageMetadataPage(ctx, 0, m.pageSize, apiFilter)
 			if err != nil {
 				errReporter.ReportStageError(err)
 				return
@@ -110,6 +121,8 @@ func (m *MetadataStage) Run(
 		lastMessageID = metadata[len(metadata)-1].ID
 
 		initialLen := len(metadata)
+		
+		// First filter: check if message already exists (resume functionality)
 		metadata = xslices.Filter(metadata, func(t proton.MessageMetadata) bool {
 			isPresent, err := mfc.HasMessage(t.ID)
 			if err != nil {
@@ -119,6 +132,13 @@ func (m *MetadataStage) Run(
 
 			return !isPresent
 		})
+
+		// Second filter: apply client-side export filters
+		if m.filters.HasFilters() {
+			metadata = xslices.Filter(metadata, func(t proton.MessageMetadata) bool {
+				return m.filters.ShouldIncludeMessage(t)
+			})
+		}
 
 		if len(metadata) != initialLen {
 			reporter.OnProgress(initialLen - len(metadata))

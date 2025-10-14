@@ -158,6 +158,22 @@ Backup Session::newBackup(const char* exportPath) const {
     return Backup(*this, exportPtr);
 }
 
+Backup Session::newBackupWithFilters(
+    const char* exportPath,
+    const char* addresses,
+    const char* domains,
+    const char* labelIDs,
+    int64_t dateFromUnix,
+    int64_t dateToUnix
+) const {
+    etBackup* exportPtr = nullptr;
+    wrapCCall([&](etSession* ptr) -> etSessionStatus { 
+        return etSessionNewBackupWithFilters(ptr, exportPath, addresses, domains, labelIDs, dateFromUnix, dateToUnix, &exportPtr); 
+    });
+
+    return Backup(*this, exportPtr);
+}
+
 Restore Session::newRestore(const char* backupPath) const {
     etRestore* restorePtr = nullptr;
     wrapCCall([&](etSession* ptr) -> etSessionStatus { return etSessionNewRestore(ptr, backupPath, &restorePtr); });

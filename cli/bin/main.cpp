@@ -21,6 +21,9 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <chrono>
+#include <sstream>
+#include <iomanip>
 
 #if defined(_WIN32)
 #include <fcntl.h>
@@ -48,6 +51,24 @@
 #endif
 
 constexpr int kNumInputRetries = 3;
+
+// Helper function to parse date string (YYYY-MM-DD) to Unix timestamp
+int64_t parseDateToUnix(const std::string& dateStr) {
+    if (dateStr.empty()) {
+        return 0;
+    }
+    
+    std::tm tm = {};
+    std::istringstream ss(dateStr);
+    ss >> std::get_time(&tm, "%Y-%m-%d");
+    
+    if (ss.fail()) {
+        throw std::invalid_argument("Invalid date format. Use YYYY-MM-DD");
+    }
+    
+    auto timePoint = std::chrono::system_clock::from_time_t(std::mktime(&tm));
+    return std::chrono::duration_cast<std::chrono::seconds>(timePoint.time_since_epoch()).count();
+}
 constexpr const char* kReportTag = "cli";
 static std::atomic_bool gShouldQuit = std::atomic_bool(false);
 static std::atomic_bool gConnectionActive = std::atomic_bool(true);
@@ -533,10 +554,55 @@ int performBackup(etcpp::Session& session, cxxopts::ParseResult const& argParseR
 
     std::unique_ptr<BackupTask> backupTask;
     try {
-        backupTask = std::make_unique<BackupTask>(session, backupPath);
+        // Check if any filter arguments are provided
+        bool hasFilters = argParseResult.count("filter-addresses") || 
+                         argParseResult.count("filter-domains") ||
+                         argParseResult.count("filter-labels") ||
+                         argParseResult.count("filter-date-from") ||
+                         argParseResult.count("filter-date-to");
+        
+        if (hasFilters) {
+            // Get filter values
+            std::string addresses = argParseResult.count("filter-addresses") ? 
+                                  argParseResult["filter-addresses"].as<std::string>() : "";
+            std::string domains = argParseResult.count("filter-domains") ? 
+                                argParseResult["filter-domains"].as<std::string>() : "";
+            std::string labelIDs = argParseResult.count("filter-labels") ? 
+                                 argParseResult["filter-labels"].as<std::string>() : "";
+            
+            // Parse date filters
+            int64_t dateFromUnix = 0;
+            int64_t dateToUnix = 0;
+            
+            if (argParseResult.count("filter-date-from")) {
+                dateFromUnix = parseDateToUnix(argParseResult["filter-date-from"].as<std::string>());
+            }
+            if (argParseResult.count("filter-date-to")) {
+                dateToUnix = parseDateToUnix(argParseResult["filter-date-to"].as<std::string>());
+            }
+            
+            std::cout << "Using filters:" << std::endl;
+            if (!addresses.empty()) std::cout << "  Addresses: " << addresses << std::endl;
+            if (!domains.empty()) std::cout << "  Domains: " << domains << std::endl;
+            if (!labelIDs.empty()) std::cout << "  Labels: " << labelIDs << std::endl;
+            if (dateFromUnix > 0) std::cout << "  Date from: " << argParseResult["filter-date-from"].as<std::string>() << std::endl;
+            if (dateToUnix > 0) std::cout << "  Date to: " << argParseResult["filter-date-to"].as<std::string>() << std::endl;
+            std::cout << std::endl;
+            
+            backupTask = std::make_unique<BackupTask>(session, backupPath,
+                                                    addresses.empty() ? nullptr : addresses.c_str(),
+                                                    domains.empty() ? nullptr : domains.c_str(),
+                                                    labelIDs.empty() ? nullptr : labelIDs.c_str(),
+                                                    dateFromUnix, dateToUnix);
+        } else {
+            backupTask = std::make_unique<BackupTask>(session, backupPath);
+        }
     } catch (const etcpp::SessionException& e) {
         etLogError("Failed to create export task: {}", e.what());
         std::cerr << "Failed to create export task: " << e.what() << std::endl;
+        return EXIT_FAILURE;
+    } catch (const std::invalid_argument& e) {
+        std::cerr << "Invalid filter argument: " << e.what() << std::endl;
         return EXIT_FAILURE;
     }
 
@@ -663,6 +729,11 @@ int main(int argc, const char** argv) {
                                            cxxopts::value<std::string>())(
             "u,user", "User's account/email (can also be set with env var ET_USER_EMAIL", cxxopts::value<std::string>())(
             "k, telemetry", "Disable anonymous telemetry statistics (can also be set with env var ET_TELEMETRY_OFF)", cxxopts::value<bool>())(
+            "filter-addresses", "Filter emails by sender/recipient addresses (comma-separated)", cxxopts::value<std::string>())(
+            "filter-domains", "Filter emails by sender/recipient domains (comma-separated)", cxxopts::value<std::string>())(
+            "filter-labels", "Filter emails by label IDs (comma-separated)", cxxopts::value<std::string>())(
+            "filter-date-from", "Filter emails from this date (YYYY-MM-DD format)", cxxopts::value<std::string>())(
+            "filter-date-to", "Filter emails to this date (YYYY-MM-DD format)", cxxopts::value<std::string>())(
             "h,help", "Show help");
 
         auto argParseResult = options.parse(argc, argv);

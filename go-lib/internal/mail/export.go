@@ -63,12 +63,22 @@ type ExportTask struct {
 	session         *session.Session
 	log             *logrus.Entry
 	cancelledByUser bool
+	filters         *ExportFilters
 }
 
 func NewExportTask(
 	ctx context.Context,
 	exportPath string,
 	session *session.Session,
+) *ExportTask {
+	return NewExportTaskWithFilters(ctx, exportPath, session, NewExportFilters())
+}
+
+func NewExportTaskWithFilters(
+	ctx context.Context,
+	exportPath string,
+	session *session.Session,
+	filters *ExportFilters,
 ) *ExportTask {
 	exportPath = filepath.Join(exportPath, generateUniqueExportDir())
 
@@ -85,6 +95,7 @@ func NewExportTask(
 		exportDir: exportPath,
 		session:   session,
 		log:       logrus.WithField("export", "mail").WithField("userID", session.GetUser().ID),
+		filters:   filters,
 	}
 }
 
@@ -210,7 +221,7 @@ func (e *ExportTask) Run(ctx context.Context, reporter Reporter) error {
 	}
 
 	// Build stages
-	metaStage := NewMetadataStage(client, e.log, MetadataPageSize, NumParallelDownloads)
+	metaStage := NewMetadataStageWithFilters(client, e.log, MetadataPageSize, NumParallelDownloads, e.filters)
 	downloadStage := NewDownloadStage(client, NumParallelDownloads, e.log, downloadMemMb, e.session.GetPanicHandler())
 	buildStage := NewBuildStage(NumParallelBuilders, e.log, buildMemMB, e.session.GetPanicHandler(), e.session.GetReporter(), user.ID)
 	writeStage := NewWriteStage(e.tmpDir, e.exportDir, NumParallelWriters, e.log, reporter, e.session.GetPanicHandler())

@@ -30,6 +30,9 @@ private:
 
 public:
     BackupTask(etcpp::Session& session, const std::filesystem::path& backupPath);
+    BackupTask(etcpp::Session& session, const std::filesystem::path& backupPath,
+               const char* addresses, const char* domains, const char* labelIDs,
+               int64_t dateFromUnix, int64_t dateToUnix);
     ~BackupTask() override = default;
     BackupTask(const BackupTask&) = delete;
     BackupTask(BackupTask&&) = delete;
